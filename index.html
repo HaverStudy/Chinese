@@ -212,7 +212,12 @@
   <!-- 2단계 메인 앱 스크립트 -->
   <script>
   (function () {
-    // ===== 상수·상태 =====
+    // ┌────────────────────────────────────────────────────────────────┐
+    // │ Gayeon-zh · 단일 파일 모듈 지도 (7구역)                          │
+    // │ [1/7] 상수·상태   [2/7] 병음   [3/7] 분절   [4/7] 유틸·디버그     │
+    // │ [5/7] 기사추출   [6/7] 뷰어·사전   [7/7] 초기화·이벤트            │
+    // └────────────────────────────────────────────────────────────────┘
+    // ===== [1/7] 상수·상태 (CONFIG & STATE) =====
     var PINYIN_PREF_KEY = "zh_reader_pinyin_v1";
     var WORKER_PROXY_BASE = "https://gayeon-hr.akw200245.workers.dev";
     var GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-CN&tl=ko&dt=t&dt=bd&q=";
@@ -242,7 +247,7 @@
     var debugPreEl = null;
 
     function $(id) { return document.getElementById(id); }
-    // ===== 중국어 병음 엔진 (내장 사전 + 다음자·경성 보정) =====
+    // ===== [2/7] 병음 엔진 (PINYIN · 내장 사전 + 다음자/경성 보정) =====
     var PY_MAP = null;
     function ensurePyMap() {
       if (PY_MAP) return PY_MAP;
@@ -342,7 +347,7 @@
       return m ? m.length : 0;
     }
 
-    // ===== 중국어 단어 분절 (Intl.Segmenter + 폴백) =====
+    // ===== [3/7] 단어 분절 (SEGMENTER · Intl.Segmenter + 폴백) =====
     var SEGMENTER = null;
     function getSegmenter() {
       if (SEGMENTER !== null) return SEGMENTER;
@@ -370,7 +375,7 @@
       return arr;
     }
 
-    // ===== 저장소·유틸 =====
+    // ===== [4/7] 저장소·유틸·디버그 (UTIL & DEBUG) =====
     function debugLog() {
       if (!IS_DEBUG) return;
       var parts = Array.prototype.slice.call(arguments).map(function (a) {
@@ -472,12 +477,7 @@
       return doc.documentElement.textContent || str;
     }
 
-    // =========================================================
-    // 2중 무료 음성 엔진: ① 공통 표준 음성(Worker /tts) ② 기기 기본 음성
-    // =========================================================
-    // =========================================================
-    // 기사 추출 엔진 (Worker 원본 HTML + JSON-LD + 프로파일/DOM 클러스터 + Jina 폴백)
-    // =========================================================
+    // ===== [5/7] 기사 추출 (EXTRACTOR · Worker + JSON-LD + DOM 클러스터 + Jina 폴백) =====
     var SITE_PROFILES = [
       {
         name: "people.com.cn",
@@ -1268,7 +1268,7 @@
       return { title: title, paragraphs: paragraphs, methodLabel: methodLabel };
     }
 
-    // ===== 뷰어·사전 =====
+    // ===== [6/7] 뷰어·사전 (READER & DICTIONARY) =====
     function tokenizeSentence(sentence, sIdx) {
       var html = "";
       segmentWords(sentence).forEach(function (seg) {
@@ -1510,7 +1510,7 @@
     function openSheet() { $("inspector").classList.add("mobile-open"); document.body.classList.add("sheet-open"); }
     function closeSheet() { $("inspector").classList.remove("mobile-open"); document.body.classList.remove("sheet-open"); }
 
-    // ===== 초기화·이벤트 =====
+    // ===== [7/7] 초기화·이벤트 (INIT & EVENTS) =====
     function initInputTabs() {
       $("tabUrlBtn").addEventListener("click", function () {
         $("tabUrlBtn").classList.add("active"); $("tabTextBtn").classList.remove("active");
