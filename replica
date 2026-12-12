@@ -82,6 +82,7 @@
     .sent-hr-box { background: #fefce8; border: 1px solid #fef08a; border-radius: 10px; padding: 10px 12px; font-size: 0.93rem; margin-bottom: 8px; }
     .sent-en-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 12px; font-size: 0.95rem; font-weight: 500; color: #0f172a; }
     .empty-state { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 0.92rem; }
+    body.scroll-locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden; }
 
     .debug-panel {
       background: #0f172a; color: #e2e8f0; border-radius: 12px;
@@ -98,11 +99,11 @@
         position: fixed; left: 0; right: 0; bottom: 0; top: auto; margin: 0;
         border-radius: 18px 18px 0 0; border-bottom: none;
         box-shadow: 0 -8px 28px rgba(15,23,42,0.18); max-height: 58vh; overflow-y: auto;
+        overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
         z-index: 100; transform: translateY(105%); transition: transform 0.22s ease;
       }
       .inspector.mobile-open { transform: translateY(0); }
       .close-mobile-btn { display: inline-flex; }
-      body.sheet-open { padding-bottom: 60vh; }
     }
   </style>
 </head>
@@ -142,23 +143,11 @@
       <div id="statusMsg" class="status"></div>
     </div>
 
-    <div id="editCard" class="card hidden">
-      <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-        <strong>✏️ 원문 직접 다듬기</strong>
-        <button type="button" id="closeEditBtn" class="btn-secondary btn-sm">닫기</button>
-      </div>
-      <textarea id="editTextarea" style="min-height:170px;"></textarea>
-      <div class="row" style="margin-top:8px;">
-        <button type="button" id="applyEditBtn" class="btn-primary btn-sm">수정 내용 리더에 반영</button>
-      </div>
-    </div>
-
     <div id="workspace" class="workspace hidden">
       <div class="card">
         <div class="toolbar">
           <button type="button" id="toggleKoBtn" class="btn-outline btn-sm">📖 문단별 한국어 해석</button>
           <button type="button" id="togglePyBtn" class="btn-outline btn-sm">🔤 병음 표시</button>
-          <button type="button" id="openEditBtn" class="btn-outline btn-sm">✏️ 원문 다듬기</button>
         </div>
         <div id="readerBox" class="reader-box">
           <div id="readerContent"></div>
@@ -1374,20 +1363,8 @@
       var translated = data && data.responseData && data.responseData.translatedText;
       if (!translated) throw new Error("MyMemory empty");
       var primary = String(translated).trim();
-      var alts = [];
-      if (Array.isArray(data.matches)) {
-        var seen = {};
-        seen[primary.toLowerCase()] = true;
-        data.matches.forEach(function (m) {
-          var t = m && m.translation ? String(m.translation).trim() : "";
-          if (t && t.length <= 45 && !seen[t.toLowerCase()] && alts.length < 4) {
-            seen[t.toLowerCase()] = true;
-            alts.push(t);
-          }
-        });
-      }
       debugLog("dict_route", { label: label, via: "mymemory" });
-      return { primary: primary, alts: alts };
+      return { primary: primary, alts: [] };
     }
 
     async function lookupWordFree(word) {
@@ -1426,10 +1403,7 @@
         debugLog("word_google_fail", { word: word, err: e && e.message });
         var mm = await fetchMyMemoryFallback(word, "word");
         if (!mm.primary) throw new Error("사전 조회 실패");
-        wordCache[k] = {
-          primary: mm.primary,
-          entries: mm.alts.length ? [{ pos: "alt", terms: mm.alts.slice(0, 3) }] : []
-        };
+        wordCache[k] = { primary: mm.primary, entries: [] };
         return wordCache[k];
       }
     }
@@ -1507,8 +1481,29 @@
       });
     }
 
-    function openSheet() { $("inspector").classList.add("mobile-open"); document.body.classList.add("sheet-open"); }
-    function closeSheet() { $("inspector").classList.remove("mobile-open"); document.body.classList.remove("sheet-open"); }
+    function isMobileSheet() {
+      try { return !!(window.matchMedia && window.matchMedia("(max-width: 860px)").matches); }
+      catch (e) { return false; }
+    }
+    function openSheet() {
+      $("inspector").classList.add("mobile-open");
+      document.body.classList.add("sheet-open");
+      if (isMobileSheet() && !document.body.classList.contains("scroll-locked")) {
+        var y = window.scrollY || window.pageYOffset || 0;
+        document.body.style.top = (-y) + "px";
+        document.body.classList.add("scroll-locked");
+      }
+    }
+    function closeSheet() {
+      $("inspector").classList.remove("mobile-open");
+      document.body.classList.remove("sheet-open");
+      if (document.body.classList.contains("scroll-locked")) {
+        var y = Math.abs(parseInt(document.body.style.top || "0", 10)) || 0;
+        document.body.classList.remove("scroll-locked");
+        document.body.style.top = "";
+        window.scrollTo(0, y);
+      }
+    }
 
     // ===== [7/7] 초기화·이벤트 (INIT & EVENTS) =====
     function initInputTabs() {
@@ -1559,19 +1554,6 @@
       $("clearTextBtn").addEventListener("click", function () { $("textInput").value = ""; $("statusMsg").textContent = ""; });
     }
 
-    function initEditor() {
-      $("openEditBtn").addEventListener("click", function () {
-        $("editTextarea").value = (currentTitle ? currentTitle + "\n\n" : "") + currentParagraphs.join("\n\n");
-        $("editCard").classList.remove("hidden");
-      });
-      $("closeEditBtn").addEventListener("click", function () { $("editCard").classList.add("hidden"); });
-      $("applyEditBtn").addEventListener("click", function () {
-        var parts = $("editTextarea").value.trim().split(/\n+/).map(function (p) { return p.trim(); }).filter(Boolean);
-        if (parts.length) renderReader(parts.length > 1 ? parts[0] : "", parts.length > 1 ? parts.slice(1) : parts);
-        $("editCard").classList.add("hidden");
-      });
-    }
-
     function initReader() {
       $("toggleKoBtn").addEventListener("click", function () {
         fullKoVisible = !fullKoVisible;
@@ -1618,7 +1600,6 @@
 
     function init() {
       initInputTabs();
-      initEditor();
       initReader();
       initDebugPanel();
 
