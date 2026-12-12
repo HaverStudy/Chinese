@@ -82,7 +82,6 @@
     .sent-hr-box { background: #fefce8; border: 1px solid #fef08a; border-radius: 10px; padding: 10px 12px; font-size: 0.93rem; margin-bottom: 8px; }
     .sent-en-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 12px; font-size: 0.95rem; font-weight: 500; color: #0f172a; }
     .empty-state { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 0.92rem; }
-    body.scroll-locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden; }
 
     .debug-panel {
       background: #0f172a; color: #e2e8f0; border-radius: 12px;
@@ -101,6 +100,7 @@
         box-shadow: 0 -8px 28px rgba(15,23,42,0.18); max-height: 58vh; overflow-y: auto;
         overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
         z-index: 100; transform: translateY(105%); transition: transform 0.22s ease;
+        will-change: transform;
       }
       .inspector.mobile-open { transform: translateY(0); }
       .close-mobile-btn { display: inline-flex; }
@@ -229,6 +229,8 @@
 
     var selectedWord = "";
     var selectedSentIdx = -1;
+    var lastWordEl = null;
+    var lastSentEl = null;
     var skipGtxWorker = false;
 
     var IS_DEBUG = /[?&]debug=1(?:&|$)/.test(window.location.search);
@@ -273,7 +275,13 @@
       return c === 0x3007 || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff);
     }
 
+    var PY_SEG_CACHE = Object.create(null);
+    var PY_SEG_CACHE_KEYS = [];
+    var PY_SEG_CACHE_MAX = 2000;
+
     function pinyinSegments(text) {
+      var cached = PY_SEG_CACHE[text];
+      if (cached) return cached;
       ensurePyMap();
       var ov = ensureOv();
       var out = [];
@@ -297,6 +305,11 @@
         out.push({ ch: ch, py: PY_MAP[ch] || null });
         i++;
       }
+      if (PY_SEG_CACHE_KEYS.length >= PY_SEG_CACHE_MAX) {
+        delete PY_SEG_CACHE[PY_SEG_CACHE_KEYS.shift()];
+      }
+      PY_SEG_CACHE[text] = out;
+      PY_SEG_CACHE_KEYS.push(text);
       return out;
     }
 
@@ -1259,18 +1272,20 @@
 
     // ===== [6/7] 뷰어·사전 (READER & DICTIONARY) =====
     function tokenizeSentence(sentence, sIdx) {
-      var html = "";
+      var parts = [];
       segmentWords(sentence).forEach(function (seg) {
-        if (!seg.word) { html += escapeHtml(seg.t); return; }
-        var inner = "";
+        if (!seg.word) { parts.push(escapeHtml(seg.t)); return; }
+        var inner;
         if (pinyinMode) {
-          pinyinSegments(seg.t).forEach(function (s) { inner += rubyForChar(s); });
+          var rubies = [];
+          pinyinSegments(seg.t).forEach(function (s) { rubies.push(rubyForChar(s)); });
+          inner = rubies.join("");
         } else {
           inner = escapeHtml(seg.t);
         }
-        html += '<span class="word" data-word="' + escapeHtml(seg.t) + '" data-sidx="' + sIdx + '">' + inner + "</span>";
+        parts.push('<span class="word" data-word="' + escapeHtml(seg.t) + '" data-sidx="' + sIdx + '">' + inner + "</span>");
       });
-      return html;
+      return parts.join("");
     }
 
     function applyKoVisibility() {
@@ -1301,27 +1316,29 @@
       $("togglePyBtn").textContent = pinyinMode ? "🔤 병음 숨기기" : "🔤 병음 표시";
       $("readerBox").classList.toggle("pinyin-on", pinyinMode);
 
-      var html = "", sCounter = 0;
+      lastWordEl = null;
+      lastSentEl = null;
+      var out = [], sCounter = 0;
       if (title) {
-        html += '<h2 class="reader-title">';
+        out.push('<h2 class="reader-title">');
         splitSentences(title).forEach(function (s) {
           flatSentences.push({ id: sCounter, pIdx: -1, text: s });
-          html += '<span class="sentence" data-sidx="' + sCounter + '">' + tokenizeSentence(s, sCounter) + "</span> ";
+          out.push('<span class="sentence" data-sidx="' + sCounter + '">' + tokenizeSentence(s, sCounter) + "</span> ");
           sCounter++;
         });
-        html += "</h2>";
+        out.push("</h2>");
       }
       paragraphs.forEach(function (p, pIdx) {
-        html += '<div class="para-block" data-pidx="' + pIdx + '"><p class="zh-para">';
+        out.push('<div class="para-block" data-pidx="' + pIdx + '"><p class="zh-para">');
         splitSentences(p).forEach(function (s) {
           flatSentences.push({ id: sCounter, pIdx: pIdx, text: s });
-          html += '<span class="sentence" data-sidx="' + sCounter + '">' + tokenizeSentence(s, sCounter) + "</span> ";
+          out.push('<span class="sentence" data-sidx="' + sCounter + '">' + tokenizeSentence(s, sCounter) + "</span> ");
           sCounter++;
         });
-        html += '</p><div class="ko-para hidden" id="ko-para-' + pIdx + '">번역 불러오는 중...</div></div>';
+        out.push('</p><div class="ko-para hidden" id="ko-para-' + pIdx + '">번역 불러오는 중...</div></div>');
       });
 
-      $("readerContent").innerHTML = html;
+      $("readerContent").innerHTML = out.join("");
       $("workspace").classList.remove("hidden");
       $("inspectorEmpty").classList.remove("hidden");
       $("inspectorBody").classList.add("hidden");
@@ -1430,13 +1447,14 @@
     }
 
     function onWordClick(wordEl) {
-      document.querySelectorAll(".word.selected").forEach(function (el) { el.classList.remove("selected"); });
-      document.querySelectorAll(".sentence.selected").forEach(function (el) { el.classList.remove("selected"); });
+      if (lastWordEl) lastWordEl.classList.remove("selected");
+      if (lastSentEl) lastSentEl.classList.remove("selected");
       wordEl.classList.add("selected");
+      lastWordEl = wordEl;
 
       var sIdx = parseInt(wordEl.getAttribute("data-sidx"), 10);
       var sEl = document.querySelector('.sentence[data-sidx="' + sIdx + '"]');
-      if (sEl) sEl.classList.add("selected");
+      if (sEl) { sEl.classList.add("selected"); lastSentEl = sEl; }
 
       var clickedWord = wordEl.getAttribute("data-word");
       selectedWord = clickedWord;
@@ -1481,28 +1499,33 @@
       });
     }
 
-    function isMobileSheet() {
-      try { return !!(window.matchMedia && window.matchMedia("(max-width: 860px)").matches); }
-      catch (e) { return false; }
-    }
     function openSheet() {
       $("inspector").classList.add("mobile-open");
       document.body.classList.add("sheet-open");
-      if (isMobileSheet() && !document.body.classList.contains("scroll-locked")) {
-        var y = window.scrollY || window.pageYOffset || 0;
-        document.body.style.top = (-y) + "px";
-        document.body.classList.add("scroll-locked");
-      }
     }
     function closeSheet() {
       $("inspector").classList.remove("mobile-open");
       document.body.classList.remove("sheet-open");
-      if (document.body.classList.contains("scroll-locked")) {
-        var y = Math.abs(parseInt(document.body.style.top || "0", 10)) || 0;
-        document.body.classList.remove("scroll-locked");
-        document.body.style.top = "";
-        window.scrollTo(0, y);
-      }
+    }
+
+    // 사전 시트를 스와이프할 때만 시트가 스크롤되고, 경계에서 본문으로 스크롤이 새지 않게 차단
+    function initSheetScrollGuard() {
+      var sheet = $("inspector");
+      if (!sheet || !sheet.addEventListener) return;
+      var startY = 0;
+      sheet.addEventListener("touchstart", function (e) {
+        startY = (e.touches && e.touches[0]) ? e.touches[0].clientY : 0;
+      }, { passive: true });
+      sheet.addEventListener("touchmove", function (e) {
+        if (!sheet.classList.contains("mobile-open")) return;
+        if (!e.touches || !e.touches[0]) return;
+        var dy = e.touches[0].clientY - startY;
+        var atTop = sheet.scrollTop <= 0;
+        var atBottom = sheet.scrollTop + sheet.clientHeight >= sheet.scrollHeight - 1;
+        if ((dy > 0 && atTop) || (dy < 0 && atBottom)) {
+          if (e.cancelable) e.preventDefault();
+        }
+      }, { passive: false });
     }
 
     // ===== [7/7] 초기화·이벤트 (INIT & EVENTS) =====
@@ -1601,6 +1624,7 @@
     function init() {
       initInputTabs();
       initReader();
+      initSheetScrollGuard();
       initDebugPanel();
 
       var b = $("jsBadge");
