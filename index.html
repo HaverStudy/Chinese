@@ -77,13 +77,23 @@
     .clicked-word { font-size: 1.36rem; font-weight: 800; color: var(--primary); word-break: break-word; }
     .section-box { margin-bottom: 14px; }
     .section-label { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; }
-    .dict-entry { margin-bottom: 6px; font-size: 0.93rem; }
-    .pos-tag { display: inline-block; font-size: 0.72rem; font-weight: 700; color: #0369a1; background: #e0f2fe; padding: 1px 6px; border-radius: 4px; margin-right: 6px; }
+    .word-meta-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 3px; }
+    .meta-chip { font-size: 0.74rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; }
+    .meta-chip.trad { background: #eff6ff; color: #1d4ed8; }
+    .dict-entry { margin-bottom: 8px; font-size: 0.93rem; line-height: 1.5; }
+    .pos-tag { display: inline-block; font-size: 0.72rem; font-weight: 700; color: #0369a1; background: #e0f2fe; padding: 1px 6px; border-radius: 4px; margin-right: 6px; vertical-align: middle; }
+    .dict-defs { margin: 4px 0 0; padding-left: 18px; color: #1e293b; }
+    .dict-defs li { margin-bottom: 3px; }
     .dict-extra { color: #475569; font-size: 0.9rem; }
+    .dict-note { font-size: 0.8rem; color: #64748b; background: #f8fafc; border-radius: 6px; padding: 4px 8px; margin-bottom: 6px; }
     .dict-src { margin-top: 6px; font-size: 0.72rem; color: #94a3b8; }
     .sent-hr-box { background: #fefce8; border: 1px solid #fef08a; border-radius: 10px; padding: 10px 12px; font-size: 0.93rem; margin-bottom: 8px; }
     .sent-en-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 12px; font-size: 0.95rem; font-weight: 500; color: #0f172a; }
     .empty-state { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 0.92rem; }
+    .sheet-backdrop {
+      display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.2);
+      z-index: 90; touch-action: none; -webkit-tap-highlight-color: transparent;
+    }
 
     .debug-panel {
       background: #0f172a; color: #e2e8f0; border-radius: 12px;
@@ -96,11 +106,14 @@
 
     @media (max-width: 860px) {
       .workspace { grid-template-columns: minmax(0, 1fr); }
+      html.sheet-open, body.sheet-open { overflow: hidden !important; overscroll-behavior: none; }
+      body.sheet-open { position: fixed; left: 0; right: 0; width: 100%; touch-action: none; }
+      .sheet-backdrop.active { display: block; }
       .inspector {
         position: fixed; left: 0; right: 0; bottom: 0; top: auto; margin: 0;
         border-radius: 18px 18px 0 0; border-bottom: none;
         box-shadow: 0 -8px 28px rgba(15,23,42,0.18); max-height: 58vh; overflow-y: auto;
-        overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
         z-index: 100; transform: translateY(105%); transition: transform 0.22s ease;
         will-change: transform;
       }
@@ -167,7 +180,10 @@
           <div class="word-head">
             <div>
               <div id="clickedWordEl" class="clicked-word"></div>
-              <div id="clickedPinyinEl" class="clicked-pinyin"></div>
+              <div class="word-meta-row">
+                <span id="clickedPinyinEl" class="clicked-pinyin"></span>
+                <span id="clickedTradEl" class="meta-chip trad hidden"></span>
+              </div>
             </div>
           </div>
           <div class="section-box">
@@ -185,6 +201,8 @@
       </div>
     </div>
   </div>
+
+  <div id="sheetBackdrop" class="sheet-backdrop" aria-hidden="true"></div>
 
   <!-- 1단계 진단 스크립트 -->
   <script>
@@ -217,11 +235,16 @@
     var GOOGLE_TRANSLATE_EN_SENSE_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-CN&tl=en&dt=t&dt=bd&q=";
     var GOOGLE_TRANSLATE_EN_KO_SENSE_BASE = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=";
 
+    var NAVER_DICT_API_BASE = "https://zh.dict.naver.com/api3/zhko/search?m=mobile&range=word&query=";
+    var KO_WIKT_API_BASE = "https://ko.wiktionary.org/w/api.php?action=query&redirects=1&prop=revisions&rvprop=content&rvslots=main&format=json&origin=*&titles=";
+    var EN_WIKT_API_BASE = "https://en.wiktionary.org/w/api.php?action=query&redirects=1&prop=revisions&rvprop=content&rvslots=main&format=json&origin=*&titles=";
+    var GOOGLE_ALT_SENT_BASE = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=zh-CN&tl=ko&q=";
+
     var DAUM_DICT_SEARCH_BASE = "https://dic.daum.net/search.do?q=";
     var DAUM_DICT_VIEW_BASE = "https://dic.daum.net";
-    var DICT_FETCH_TIMEOUT_MS = 7000;
-    var WORD_CACHE_KEY = "zh_reader_wordcache_v1";
-    var WORD_CACHE_MAX = 400;
+    var DICT_FETCH_TIMEOUT_MS = 5000;
+    var WORD_CACHE_KEY = "zh_reader_wordcache_v2";
+    var WORD_CACHE_MAX = 500;
     var SENT_CACHE_KEY = "zh_reader_sentcache_v1";
     var SENT_CACHE_MAX = 300;
 
@@ -244,6 +267,12 @@
     var lastWordEl = null;
     var lastSentEl = null;
     var skipGtxWorker = false;
+    var skipNaverDict = false;
+    var skipDaumDict = false;
+    var lookupSeq = 0;
+    var lockedScrollY = 0;
+    var sheetOpenState = false;
+    var inflightMap = Object.create(null);
 
     var IS_DEBUG = /[?&]debug=1(?:&|$)/.test(window.location.search);
     var debugBuffer = [];
@@ -1413,6 +1442,15 @@
       return { primary: primary, alts: [] };
     }
 
+    function dedupInflight(key, fn) {
+      if (inflightMap[key]) return inflightMap[key];
+      var p = Promise.resolve().then(fn).finally(function () {
+        delete inflightMap[key];
+      });
+      inflightMap[key] = p;
+      return p;
+    }
+
     function unescapeDict(s) {
       return String(s || "")
         .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
@@ -1437,7 +1475,393 @@
         .trim();
     }
 
-    // 다음 중한사전: 표제어 페이지(list_mean) → 검색 페이지(og:description) 순으로 뜻 추출
+    var POS_KO_MAP = {
+      "noun": "명사", "verb": "동사", "adjective": "형용사", "adverb": "부사",
+      "pronoun": "대명사", "preposition": "전치사", "conjunction": "접속사",
+      "particle": "조사", "interjection": "감탄사", "numeral": "수사",
+      "classifier": "양사", "measure word": "양사", "determiner": "한정사",
+      "proper noun": "고유명사", "idiom": "성어", "proverb": "속담",
+      "phrase": "관용구", "prefix": "접두사", "suffix": "접미사",
+      "postposition": "후치사", "onomatopoeia": "의성어", "abbreviation": "약어"
+    };
+    function toKoPos(pos) {
+      var raw = String(pos || "").trim();
+      if (!raw) return "";
+      var mapped = POS_KO_MAP[raw.toLowerCase()];
+      return mapped || raw;
+    }
+
+    function cleanHeadwordText(html) {
+      return unescapeDict(String(html || "")
+        .replace(/<sup[^>]*>[\s\S]*?<\/sup>/gi, "")
+        .replace(/<[^>]*>/g, ""))
+        .replace(/[\[(（【][^\])）】]*[\])）】]/g, "")
+        .replace(/[\s·•]+/g, "")
+        .trim();
+    }
+
+    // [사전 1순위] 네이버 중국어사전 JSON API (고려대 중한사전 등 · 품사별 번호 뜻 + 병음 + 번체)
+    function parseNaverZhDict(data, word) {
+      var list = data && data.searchResultMap && data.searchResultMap.searchResultListMap &&
+        data.searchResultMap.searchResultListMap.WORD && data.searchResultMap.searchResultListMap.WORD.items;
+      if (!Array.isArray(list) || !list.length) return null;
+
+      var matched = [];
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        if (!it) continue;
+        var h1 = cleanHeadwordText(it.expEntry || "");
+        var h2 = cleanHeadwordText(it.handleEntry || "");
+        var aliasRaw = cleanHeadwordText(it.expAliasWord || "");
+        var aliases = aliasRaw ? aliasRaw.split(/[,;/|]/).map(function (x) { return x.trim(); }) : [];
+        if (h1 === word || h2 === word || aliases.indexOf(word) !== -1) {
+          matched.push(it);
+          if (matched.length >= 2) break;
+        }
+      }
+      if (!matched.length) return null;
+
+      var pinyin = "";
+      var trad = "";
+      var posOrder = [];
+      var posMap = Object.create(null);
+
+      matched.forEach(function (it) {
+        if (!pinyin && Array.isArray(it.searchPhoneticSymbolList)) {
+          for (var p = 0; p < it.searchPhoneticSymbolList.length; p++) {
+            var sym = it.searchPhoneticSymbolList[p];
+            if (sym && sym.symbolValue) {
+              pinyin = dictPlainText(sym.symbolValue).replace(/^\[|\]$/g, "").trim();
+              if (pinyin) break;
+            }
+          }
+        }
+        if (!trad) {
+          var candTrad = cleanHeadwordText(it.expAliasWord || "");
+          if (candTrad && candTrad !== word && /^[\u3400-\u9fff]+$/.test(candTrad) && candTrad.length === word.length) {
+            trad = candTrad;
+          } else {
+            var hTrad = cleanHeadwordText(it.expEntry || "");
+            if (hTrad && hTrad !== word && /^[\u3400-\u9fff]+$/.test(hTrad) && hTrad.length === word.length) {
+              trad = hTrad;
+            }
+          }
+        }
+        var collectors = Array.isArray(it.meansCollector) ? it.meansCollector : [];
+        collectors.forEach(function (mc) {
+          var pos = toKoPos(dictPlainText(mc && mc.partOfSpeech ? mc.partOfSpeech : ""));
+          var key = pos || "_";
+          var means = (mc && Array.isArray(mc.means)) ? mc.means : [];
+          means.forEach(function (m) {
+            var val = dictPlainText(m && m.value ? m.value : "");
+            if (!val) return;
+            if (!posMap[key]) { posMap[key] = []; posOrder.push(key); }
+            if (posMap[key].indexOf(val) === -1 && posMap[key].length < 4) {
+              posMap[key].push(val);
+            }
+          });
+        });
+      });
+
+      var entries = [];
+      posOrder.slice(0, 4).forEach(function (k) {
+        if (posMap[k] && posMap[k].length) {
+          entries.push({ pos: k === "_" ? "" : k, defs: posMap[k] });
+        }
+      });
+      if (!entries.length) return null;
+      return {
+        primary: entries[0].defs[0] || "",
+        extra: [],
+        entries: entries,
+        pinyin: pinyin,
+        trad: trad,
+        source: "naver"
+      };
+    }
+
+    async function lookupNaver(word) {
+      if (skipNaverDict) throw new Error("Naver skipped");
+      var url = NAVER_DICT_API_BASE + encodeURIComponent(word);
+      var res = await fetchWithTimeout(daumProxy(url), {}, 3600);
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        skipNaverDict = true;
+        throw new Error("Naver HTTP " + res.status);
+      }
+      if (!res.ok) throw new Error("Naver HTTP " + res.status);
+      var data = await res.json();
+      var parsed = parseNaverZhDict(data, word);
+      if (!parsed) throw new Error("Naver no exact entry");
+      return parsed;
+    }
+
+    // [사전 2-A순위] 한국어 위키낱말사전 (CORS 직접 통신 · 프록시 불필요)
+    var KO_WIKT_POS_RX = /^(명사|동사|형용사|부사|대명사|전치사|접속사|조사|양사|수사|감탄사|성어|숙어|관용구|관용 표현|고유명사|접두사|접미사|구|어구|약어|개사|조동사|한정사|의성어)$/;
+
+    function cleanKoWikitext(line) {
+      var s = String(line || "");
+      s = s.replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, "").replace(/<[^>]+>/g, "");
+      s = s.replace(/\{\{(?:lb|label|언어|라벨)\|[^|}]+\|([^}]+)\}\}/gi, function (_, inner) {
+        var tags = inner.split("|").filter(function (p) { return p && !/=/.test(p) && p !== "_"; });
+        return tags.length ? ("(" + tags.join(", ") + ") ") : "";
+      });
+      s = s.replace(/\{\{(?:l|m|연결)\|[^|}]+\|([^|}]+)(?:\|([^|}]+))?[^}]*\}\}/gi, function (_, w, disp) {
+        return disp || w;
+      });
+      s = s.replace(/\{\{[^|{}]*\|([^|{}]+)\}\}/g, "$1");
+      s = s.replace(/\{\{[^{}]*\}\}/g, "");
+      s = s.replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, "$1");
+      s = s.replace(/\[\[([^\]]+)\]\]/g, "$1");
+      s = s.replace(/'''?/g, "");
+      return s.replace(/\s+/g, " ").replace(/^[,;:\s]+|[,;\s]+$/g, "").trim();
+    }
+
+    function parseKoWiktionaryZh(wikitext, word) {
+      var zhMatch = String(wikitext || "").match(/(?:^|\n)==\s*중국어\s*==\n([\s\S]*?)(?:\n==[^=]|$)/);
+      if (!zhMatch) return null;
+      var sec = zhMatch[1];
+
+      var trad = "";
+      var tradMatch = sec.match(/(?:번체|정체)[^\n]*?([\u3400-\u9fff]{1,8})/);
+      if (tradMatch && tradMatch[1] !== word && tradMatch[1].length === word.length) {
+        trad = tradMatch[1];
+      }
+
+      var lines = sec.split("\n");
+      var entries = [];
+      var curPos = "";
+      var curDefs = [];
+
+      function flush() {
+        if (curDefs.length) {
+          entries.push({ pos: curPos, defs: curDefs.slice(0, 4) });
+        }
+        curDefs = [];
+      }
+
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        var hm = line.match(/^={3,4}\s*([^=]+?)\s*={3,4}$/);
+        if (hm) {
+          var h = hm[1].trim().replace(/\s*\d+$/, "");
+          if (KO_WIKT_POS_RX.test(h)) {
+            flush();
+            curPos = h;
+          } else if (/^(어원|발음|유의어|반의어|파생어|관련어|참고|각주|번역|합성어)/.test(h)) {
+            flush();
+            curPos = "";
+          }
+          continue;
+        }
+        if (/^#\s+/.test(line) && !/^#[:*#]/.test(line)) {
+          var cleaned = cleanKoWikitext(line.slice(1));
+          if (cleaned && /[가-힣]/.test(cleaned) && cleaned.length > 1 && curDefs.indexOf(cleaned) === -1) {
+            curDefs.push(cleaned);
+          }
+        }
+      }
+      flush();
+
+      if (!entries.length) return null;
+      return {
+        primary: entries[0].defs[0] || "",
+        extra: [],
+        entries: entries.slice(0, 4),
+        pinyin: "",
+        trad: trad,
+        source: "kowikt"
+      };
+    }
+
+    async function lookupKoWiktionary(word) {
+      var url = KO_WIKT_API_BASE + encodeURIComponent(word);
+      var res = await fetchWithTimeout(url, {}, 3800);
+      if (!res.ok) throw new Error("koWikt HTTP " + res.status);
+      var data = await res.json();
+      var pages = data && data.query && data.query.pages;
+      if (!pages) throw new Error("koWikt empty");
+      var keys = Object.keys(pages);
+      for (var i = 0; i < keys.length; i++) {
+        var pg = pages[keys[i]];
+        if (!pg || pg.missing !== undefined || !pg.revisions || !pg.revisions[0]) continue;
+        var slot = pg.revisions[0].slots && pg.revisions[0].slots.main;
+        var wt = (slot && (slot["*"] || slot.content)) || pg.revisions[0]["*"] || "";
+        var parsed = parseKoWiktionaryZh(wt, word);
+        if (parsed) return parsed;
+      }
+      throw new Error("koWikt no zh entry");
+    }
+
+    // [사전 2-B순위] 영어 위키낱말사전 (CORS 직접 통신 · CC-CEDICT급 어휘력 + 간체→번체 자동 추적 + 품사별 한국어 변환)
+    var EN_WIKT_POS_RX = /^(Noun|Verb|Adjective|Adverb|Preposition|Conjunction|Pronoun|Particle|Interjection|Numeral|Classifier|Determiner|Proper noun|Idiom|Proverb|Phrase|Prefix|Suffix|Postposition|Onomatopoeia)$/i;
+
+    function cleanEnWikitext(line) {
+      var s = String(line || "");
+      s = s.replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, "").replace(/<[^>]+>/g, "");
+      s = s.replace(/\{\{(?:zh-mw|zh-usex|zh-x|ux|syn|ant|cot|zh-syn-saurus)\|[^}]+\}\}/gi, "");
+      s = s.replace(/\{\{(?:lb|label|tlb|context|cx)\|zh\|([^}]+)\}\}/gi, function (_, inner) {
+        var tags = inner.split("|").filter(function (p) {
+          return p && !/=/.test(p) && p !== "_" && !/^(Mandarin|Cantonese|Hakka|Min Nan|Wu|Gan|Xiang|Jin)$/i.test(p);
+        });
+        return tags.length ? ("(" + tags.slice(0, 2).join(", ") + ") ") : "";
+      });
+      s = s.replace(/\{\{(?:gloss|non-gloss|n-g|ngd|q|qf|qualifier)\|([^}]+)\}\}/gi, "($1)");
+      s = s.replace(/\{\{(?:zh-l|l|m|link|mention)\|(?:zh|en)\|([^|}]+)(?:\|([^|}]+))?[^}]*\}\}/gi, function (_, w, disp) {
+        return disp || w;
+      });
+      s = s.replace(/\{\{zh-l\|([^|}]+)(?:\|([^|}]+))?[^}]*\}\}/gi, function (_, w, disp) {
+        return disp || w;
+      });
+      s = s.replace(/\{\{[^{}]*\}\}/g, "");
+      s = s.replace(/\{\{[^{}]*\}\}/g, "");
+      s = s.replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, "$1");
+      s = s.replace(/\[\[([^\]]+)\]\]/g, "$1");
+      s = s.replace(/'''?/g, "");
+      return s.replace(/\s+/g, " ").replace(/^[,;:\s]+|[,;\s]+$/g, "").trim();
+    }
+
+    function parseEnWiktionaryZh(wikitext, pageTitle, origWord) {
+      var zhMatch = String(wikitext || "").match(/(?:^|\n)==\s*Chinese\s*==\n([\s\S]*?)(?:\n==[^=]|$)/);
+      if (!zhMatch) return null;
+      var sec = zhMatch[1];
+
+      // 간체 표제어가 번체 본문으로 연결되는 {{zh-see|繁體}} 감지
+      var seeMatch = sec.match(/\{\{zh-see\|([^|}]+)/i);
+      var seeTarget = seeMatch ? seeMatch[1].trim() : "";
+
+      var trad = "";
+      if (pageTitle && pageTitle !== origWord && /^[\u3400-\u9fff]+$/.test(pageTitle) && pageTitle.length === origWord.length) {
+        trad = pageTitle;
+      } else {
+        var formsMatch = sec.match(/\{\{zh-forms\|([^}]+)\}\}/i);
+        if (formsMatch) {
+          var tm = formsMatch[1].match(/(?:^|\|)t=([\u3400-\u9fff]+)/);
+          if (tm && tm[1] !== origWord && tm[1].length === origWord.length) trad = tm[1];
+        }
+      }
+
+      var lines = sec.split("\n");
+      var entries = [];
+      var curPos = "";
+      var curDefs = [];
+
+      function flush() {
+        if (curPos && curDefs.length) {
+          entries.push({ pos: toKoPos(curPos), enDefs: curDefs.slice(0, 3) });
+        }
+        curDefs = [];
+      }
+
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        var hm = line.match(/^={3,4}\s*([^=]+?)\s*={3,4}$/);
+        if (hm) {
+          var h = hm[1].trim();
+          if (EN_WIKT_POS_RX.test(h)) {
+            flush();
+            curPos = h;
+          } else if (/^(Etymology|Pronunciation|Definitions|Synonyms|Antonyms|Derived|Related|Descendants|Compounds|References|Further reading|See also|Usage notes)/i.test(h)) {
+            if (!/^Definitions$/i.test(h)) { flush(); curPos = ""; }
+          }
+          continue;
+        }
+        if (curPos && /^#\s+/.test(line) && !/^#[:*#]/.test(line)) {
+          var cleaned = cleanEnWikitext(line.slice(1));
+          if (cleaned && cleaned.length > 1 && !/^short for /i.test(cleaned) && curDefs.indexOf(cleaned) === -1) {
+            curDefs.push(cleaned);
+          }
+        }
+      }
+      flush();
+
+      if (!entries.length) {
+        if (seeTarget && seeTarget !== pageTitle) return { seeTarget: seeTarget };
+        return null;
+      }
+      return {
+        entries: entries.slice(0, 4),
+        trad: trad,
+        seeTarget: ""
+      };
+    }
+
+    async function fetchEnWiktRaw(title, origWord) {
+      var url = EN_WIKT_API_BASE + encodeURIComponent(title);
+      var res = await fetchWithTimeout(url, {}, 4200);
+      if (!res.ok) throw new Error("enWikt HTTP " + res.status);
+      var data = await res.json();
+      var pages = data && data.query && data.query.pages;
+      if (!pages) throw new Error("enWikt empty");
+      var keys = Object.keys(pages);
+      for (var i = 0; i < keys.length; i++) {
+        var pg = pages[keys[i]];
+        if (!pg || pg.missing !== undefined || !pg.revisions || !pg.revisions[0]) continue;
+        var slot = pg.revisions[0].slots && pg.revisions[0].slots.main;
+        var wt = (slot && (slot["*"] || slot.content)) || pg.revisions[0]["*"] || "";
+        var parsed = parseEnWiktionaryZh(wt, pg.title, origWord);
+        if (parsed) return parsed;
+      }
+      throw new Error("enWikt no zh entry");
+    }
+
+    async function lookupEnWiktionaryKo(word) {
+      var raw = await fetchEnWiktRaw(word, word);
+      if (raw && raw.seeTarget) {
+        raw = await fetchEnWiktRaw(raw.seeTarget, word);
+      }
+      if (!raw || !raw.entries || !raw.entries.length) throw new Error("enWikt no defs");
+
+      var flatEn = [];
+      raw.entries.forEach(function (e) {
+        e.enDefs.forEach(function (d) { flatEn.push(d); });
+      });
+
+      var settled = await Promise.allSettled([
+        fetchGoogleTranslateJson(GOOGLE_TRANSLATE_EN_KO_SENSE_BASE + encodeURIComponent(flatEn.join("\n")), "wikt-en-ko"),
+        fetchGoogleTranslateJson(GOOGLE_TRANSLATE_WORD_ENDPOINT_BASE + encodeURIComponent(word), "wikt-zh-ko")
+      ]);
+
+      var koLines = [];
+      if (settled[0].status === "fulfilled" && settled[0].value && Array.isArray(settled[0].value[0])) {
+        var joined = settled[0].value[0].map(function (x) { return x[0] || ""; }).join("");
+        koLines = joined.split("\n").map(function (x) { return x.trim(); });
+      }
+      var directKo = "";
+      if (settled[1].status === "fulfilled" && settled[1].value && Array.isArray(settled[1].value[0])) {
+        directKo = settled[1].value[0].map(function (x) { return x[0] || ""; }).join("").trim();
+      }
+
+      var cursor = 0;
+      var entries = [];
+      raw.entries.forEach(function (e) {
+        var defs = [];
+        e.enDefs.forEach(function (enDef) {
+          var tr = (koLines[cursor] && koLines[cursor].trim()) ? koLines[cursor].trim() : enDef;
+          cursor++;
+          if (tr && defs.indexOf(tr) === -1) defs.push(tr);
+        });
+        if (defs.length) entries.push({ pos: e.pos, defs: defs });
+      });
+
+      // 직접 중→한 대응어가 첫 번째 뜻과 다르면 자연스러운 대표 뜻으로 상단에 보강
+      if (directKo && entries.length && entries[0].defs.indexOf(directKo) === -1) {
+        if (entries[0].defs[0].indexOf(directKo) === -1) {
+          entries[0].defs.unshift(directKo);
+          if (entries[0].defs.length > 4) entries[0].defs = entries[0].defs.slice(0, 4);
+        }
+      }
+
+      return {
+        primary: directKo || (entries[0] ? entries[0].defs[0] : ""),
+        extra: [],
+        entries: entries,
+        pinyin: "",
+        trad: raw.trad || "",
+        source: "enwikt"
+      };
+    }
+
+    // [사전 3순위] 다음 중한사전 (기존 파서 정교화 · 표제어 병음/번체 정규화 + 품사/번호 뜻)
     function parseDaumMeanings(html) {
       var listMatch = String(html || "").match(/<ul class="list_mean"[^>]*>([\s\S]*?)<\/ul>/);
       if (listMatch) {
@@ -1458,6 +1882,25 @@
       return parts.length ? parts : [text];
     }
 
+    function parseDaumStructured(html) {
+      var doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+      var entries = [];
+      var posBlocks = doc.querySelectorAll(".wrap_mean, .box_mean, .card_word");
+      posBlocks.forEach(function (blk) {
+        var posEl = blk.querySelector(".tit_mean, .txt_part, .tit_part");
+        var pos = posEl ? toKoPos(dictPlainText(posEl.textContent || "")) : "";
+        var defs = [];
+        blk.querySelectorAll(".txt_mean").forEach(function (mEl) {
+          var txt = dictPlainText(mEl.textContent || "");
+          if (txt && defs.indexOf(txt) === -1 && defs.length < 4) defs.push(txt);
+        });
+        if (defs.length) entries.push({ pos: pos, defs: defs });
+      });
+      if (entries.length) return entries.slice(0, 4);
+      var flat = parseDaumMeanings(html);
+      return flat.length ? [{ pos: "", defs: flat.slice(0, 5) }] : [];
+    }
+
     function daumSearchEntry(html, word) {
       var src = String(html || "");
       var idx = src.indexOf('<strong class="tit_cleansch"');
@@ -1465,7 +1908,7 @@
       var seg = src.slice(idx);
       var anchor = seg.match(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
       if (!anchor) return null;
-      var head = unescapeDict(anchor[2].replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+      var head = cleanHeadwordText(anchor[2]);
       if (head !== word) return null;
       var means = [];
       var ulStart = seg.indexOf('<ul class="list_search"');
@@ -1475,8 +1918,8 @@
         var re = /<span class="txt_search">([\s\S]*?)<\/span>/g;
         var m;
         while ((m = re.exec(chunk)) !== null) {
-          var txt = unescapeDict(m[1].replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
-          if (txt) means.push(txt);
+          var txt = dictPlainText(m[1]);
+          if (txt && means.indexOf(txt) === -1) means.push(txt);
         }
       }
       return { href: anchor[1].replace(/&amp;/g, "&"), means: means };
@@ -1485,42 +1928,60 @@
     function daumExactEntryHref(html, word) {
       var m = String(html || "").match(/<strong class="tit_cleansch"[^>]*>\s*<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
       if (!m) return "";
-      var head = unescapeDict(String(m[2]).replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+      var head = cleanHeadwordText(m[2]);
       if (head !== word) return "";
       return m[1].replace(/&amp;/g, "&");
     }
 
     async function lookupDaum(word) {
+      if (skipDaumDict) throw new Error("Daum skipped");
       var searchUrl = DAUM_DICT_SEARCH_BASE + encodeURIComponent(word) + "&dic=ch";
-      var res = await fetchWithTimeout(daumProxy(searchUrl), {}, DICT_FETCH_TIMEOUT_MS);
+      var res = await fetchWithTimeout(daumProxy(searchUrl), {}, 4000);
+      if (res.status === 403 || res.status === 429) {
+        skipDaumDict = true;
+        throw new Error("Daum HTTP " + res.status);
+      }
       if (!res.ok) throw new Error("Daum HTTP " + res.status);
       var stub = await res.text();
       if (!stub || stub.length < 200) throw new Error("Daum empty");
 
-      // 1) 검색 결과의 '정확 일치 표제어' 블록 + 대표 뜻 (1회 요청으로 해결)
       var entry = daumSearchEntry(stub, word);
       if (entry && entry.means.length) {
-        return { primary: entry.means[0], extra: entry.means.slice(1, 6), entries: [], source: "daum" };
+        return {
+          primary: entry.means[0],
+          extra: [],
+          entries: [{ pos: "", defs: entry.means.slice(0, 5) }],
+          pinyin: "",
+          trad: "",
+          source: "daum"
+        };
       }
 
-      // 2) 리다이렉트 또는 정확 일치 표제어로만 이동 (비슷한 말 오연결 방지)
       var ref = (stub.match(/http-equiv="Refresh"\s+content="0;\s*URL=([^"]+)"/i) || [])[1];
       var target = ref ? ref.replace(/&amp;/g, "&") : (entry ? entry.href : "");
       if (!target) throw new Error("Daum no entry");
       var viewUrl = /^https?:/i.test(target) ? target : (DAUM_DICT_VIEW_BASE + target);
 
-      var vr = await fetchWithTimeout(daumProxy(viewUrl), {}, DICT_FETCH_TIMEOUT_MS);
+      var vr = await fetchWithTimeout(daumProxy(viewUrl), {}, 4000);
       if (!vr.ok) throw new Error("Daum view HTTP " + vr.status);
       var page = await vr.text();
       var titleHtml = (page.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
-      var title = unescapeDict(titleHtml).trim();
+      var title = cleanHeadwordText(titleHtml);
       if (title.indexOf(word) !== 0) throw new Error("Daum entry mismatch");
 
-      var means = parseDaumMeanings(page);
-      if (!means.length) throw new Error("Daum no meaning");
-      return { primary: means[0], extra: means.slice(1, 6), entries: [], source: "daum" };
+      var structured = parseDaumStructured(page);
+      if (!structured.length) throw new Error("Daum no meaning");
+      return {
+        primary: structured[0].defs[0] || "",
+        extra: [],
+        entries: structured,
+        pinyin: "",
+        trad: "",
+        source: "daum"
+      };
     }
 
+    // [사전 4순위] Google 사전 (직접 zh→ko 품사 뜻 우선 + 영어 품사 보강 시 'to' 오역 제거)
     async function lookupGoogleComposite(word) {
       var koData = null, enData = null;
       var settled = await Promise.allSettled([
@@ -1532,83 +1993,143 @@
 
       var primary = "";
       if (koData && koData[0]) {
-        primary = koData[0].map(function (x) { return x[0]; }).join("").trim();
+        primary = koData[0].map(function (x) { return x[0] || ""; }).join("").trim();
       }
 
-      var senses = [];
-      if (enData && Array.isArray(enData[1])) {
-        var seen = Object.create(null);
-        enData[1].forEach(function (group) {
-          var pos = group && group[0] ? String(group[0]).trim() : "";
-          var arr = (group && Array.isArray(group[1])) ? group[1] : [];
-          arr.slice(0, 2).forEach(function (s) {
-            var term = String(s || "").trim();
-            if (!term || term.length > 24) return;
-            var key = term.toLowerCase();
-            if (seen[key]) return;
-            seen[key] = true;
-            senses.push({ pos: pos, en: term });
-          });
+      var entries = [];
+      if (koData && Array.isArray(koData[1])) {
+        koData[1].forEach(function (group) {
+          var pos = toKoPos(group && group[0] ? String(group[0]).trim() : "");
+          var arr = (group && Array.isArray(group[1])) ? group[1].slice(0, 5).map(function (x) { return String(x || "").trim(); }).filter(Boolean) : [];
+          if (arr.length) entries.push({ pos: pos, defs: [arr.join(", ")] });
         });
       }
-      senses = senses.slice(0, 6);
 
-      var extra = [];
-      if (senses.length) {
-        var q = senses.map(function (s) {
-          return (/^verb$/i.test(s.pos) ? "to " : "") + s.en;
-        }).join("\n");
-        try {
-          var tr = await fetchGoogleTranslateJson(GOOGLE_TRANSLATE_EN_KO_SENSE_BASE + encodeURIComponent(q), "word-en-ko");
-          var joined = tr[0] ? tr[0].map(function (x) { return x[0]; }).join("") : "";
-          var lines = joined.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
-          var seenKo = Object.create(null);
-          if (primary) seenKo[primary.toLowerCase()] = true;
-          lines.forEach(function (line) {
-            var key = line.toLowerCase();
-            if (!line || seenKo[key]) return;
-            seenKo[key] = true;
-            extra.push(line);
-          });
-        } catch (e) { /* 부가 뜻 실패는 무시 */ }
+      if (!entries.length && enData && Array.isArray(enData[1])) {
+        var groups = [];
+        var flatEn = [];
+        enData[1].slice(0, 3).forEach(function (group) {
+          var pos = toKoPos(group && group[0] ? String(group[0]).trim() : "");
+          var arr = (group && Array.isArray(group[1])) ? group[1].slice(0, 3).map(function (s) { return String(s || "").trim(); }).filter(Boolean) : [];
+          if (arr.length) {
+            groups.push({ pos: pos, count: arr.length });
+            arr.forEach(function (t) { flatEn.push(t); });
+          }
+        });
+        if (flatEn.length) {
+          try {
+            var tr = await fetchGoogleTranslateJson(GOOGLE_TRANSLATE_EN_KO_SENSE_BASE + encodeURIComponent(flatEn.join("\n")), "word-en-ko");
+            var lines = (tr[0] ? tr[0].map(function (x) { return x[0] || ""; }).join("") : "")
+              .split("\n").map(function (x) { return x.trim(); });
+            var idx = 0;
+            groups.forEach(function (g) {
+              var defs = [];
+              for (var j = 0; j < g.count; j++) {
+                var ln = lines[idx++];
+                if (ln && defs.indexOf(ln) === -1) defs.push(ln);
+              }
+              if (defs.length) entries.push({ pos: g.pos, defs: [defs.join(", ")] });
+            });
+          } catch (e) {}
+        }
       }
 
-      if (!primary && extra.length) primary = extra.shift();
-      if (!primary && !extra.length) throw new Error("google composite empty");
-      return { primary: primary, extra: extra.slice(0, 4), entries: [], source: "google" };
+      if (!primary && entries.length) primary = entries[0].defs[0];
+      if (!primary && !entries.length) throw new Error("google composite empty");
+      return { primary: primary, extra: [], entries: entries, pinyin: "", trad: "", source: "google" };
     }
 
+    // 통합 중한사전 조회 (1: 네이버 + 한국어 위키 병렬 → 2: 다음 + 영어 위키중한 병렬 → 3: Google → 4: MyMemory)
     async function lookupWordFree(word) {
-      var k = "D::" + word.toLowerCase();
+      var k = "V2::" + word.toLowerCase();
       if (wordCache[k]) {
         debugLog("wordCache HIT", k);
         return wordCache[k];
       }
       debugLog("wordCache MISS", k);
 
-      var result = null;
-      try {
-        result = await lookupDaum(word);
-        debugLog("dict_route", { label: "word", via: "daum" });
-      } catch (e) {
-        debugLog("daum_fail", { word: word, err: e && e.message });
-      }
-      if (!result) {
-        try {
-          result = await lookupGoogleComposite(word);
-          debugLog("dict_route", { label: "word", via: "google-composite" });
-        } catch (e) {
-          debugLog("word_google_fail", { word: word, err: e && e.message });
+      return dedupInflight("word::" + k, async function () {
+        var result = null;
+
+        // 1단계: 네이버 중한사전(Worker) + 한국어 위키낱말사전(직접 CORS) 동시 조회
+        var stage1 = await Promise.allSettled([
+          lookupNaver(word),
+          lookupKoWiktionary(word)
+        ]);
+        if (stage1[0].status === "fulfilled" && stage1[0].value) {
+          result = stage1[0].value;
+          debugLog("dict_route", { label: "word", via: "naver" });
+        } else {
+          if (stage1[0].status === "rejected") debugLog("naver_fail", { word: word, err: stage1[0].reason && stage1[0].reason.message });
+          if (stage1[1].status === "fulfilled" && stage1[1].value) {
+            result = stage1[1].value;
+            debugLog("dict_route", { label: "word", via: "kowikt" });
+          }
         }
-      }
-      if (!result) {
-        var mm = await fetchMyMemoryFallback(word, "word");
-        if (!mm.primary) throw new Error("사전 조회 실패");
-        result = { primary: mm.primary, extra: [], entries: [], source: "mymemory" };
-      }
-      wordCache[k] = result;
-      saveCache(WORD_CACHE_KEY, wordCache, WORD_CACHE_MAX);
-      return result;
+
+        // 2단계: 다음 중한사전(Worker) + 영어 위키낱말사전(직접 CORS · 품사별 중한 변환) 동시 조회
+        if (!result) {
+          var stage2 = await Promise.allSettled([
+            lookupDaum(word),
+            lookupEnWiktionaryKo(word)
+          ]);
+          var daumRes = stage2[0].status === "fulfilled" ? stage2[0].value : null;
+          var enWiktRes = stage2[1].status === "fulfilled" ? stage2[1].value : null;
+
+          if (stage2[0].status === "rejected") debugLog("daum_fail", { word: word, err: stage2[0].reason && stage2[0].reason.message });
+          if (stage2[1].status === "rejected") debugLog("enwikt_fail", { word: word, err: stage2[1].reason && stage2[1].reason.message });
+
+          if (daumRes && enWiktRes) {
+            var daumHasRich = daumRes.entries.some(function (e) { return !!e.pos || e.defs.length >= 2; });
+            if (daumHasRich) {
+              if (!daumRes.trad && enWiktRes.trad) daumRes.trad = enWiktRes.trad;
+              result = daumRes;
+              debugLog("dict_route", { label: "word", via: "daum+trad" });
+            } else {
+              result = enWiktRes;
+              debugLog("dict_route", { label: "word", via: "enwikt-ko" });
+            }
+          } else if (daumRes) {
+            result = daumRes;
+            debugLog("dict_route", { label: "word", via: "daum" });
+          } else if (enWiktRes) {
+            result = enWiktRes;
+            debugLog("dict_route", { label: "word", via: "enwikt-ko" });
+          }
+        }
+
+        // 3단계: Google 사전
+        if (!result) {
+          try {
+            result = await lookupGoogleComposite(word);
+            debugLog("dict_route", { label: "word", via: "google-composite" });
+          } catch (e) {
+            debugLog("word_google_fail", { word: word, err: e && e.message });
+          }
+        }
+
+        // 4단계: MyMemory 최종 폴백
+        if (!result) {
+          var mm = await fetchMyMemoryFallback(word, "word");
+          if (!mm.primary) throw new Error("사전 조회 실패");
+          result = { primary: mm.primary, extra: [], entries: [], pinyin: "", trad: "", source: "mymemory" };
+        }
+
+        wordCache[k] = result;
+        saveCache(WORD_CACHE_KEY, wordCache, WORD_CACHE_MAX);
+        return result;
+      });
+    }
+
+    async function fetchGoogleAltSent(sent) {
+      var res = await fetchWithTimeout(GOOGLE_ALT_SENT_BASE + encodeURIComponent(sent), {}, 4500);
+      if (!res.ok) throw new Error("GoogleAlt HTTP " + res.status);
+      var data = await res.json();
+      var txt = Array.isArray(data) ? (typeof data[0] === "string" ? data[0] : (Array.isArray(data[0]) ? data[0][0] : "")) : "";
+      txt = String(txt || "").trim();
+      if (!txt) throw new Error("GoogleAlt empty");
+      debugLog("dict_route", { label: "sent", via: "google-alt" });
+      return txt;
     }
 
     async function translateSentFree(sent) {
@@ -1617,21 +2138,70 @@
         return sentCache[sent];
       }
       debugLog("sentCache MISS", sent.slice(0, 30));
-      var url = GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE + encodeURIComponent(sent);
-      try {
-        var data = await fetchGoogleTranslateJson(url, "sent");
-        var en = data[0] ? data[0].map(function (x) { return x[0]; }).join("") : "";
-        if (!en) throw new Error("empty translation");
-        sentCache[sent] = en;
-        saveCache(SENT_CACHE_KEY, sentCache, SENT_CACHE_MAX);
-        return en;
-      } catch (e) {
-        debugLog("sent_worker_fail", { err: e && e.message });
-        var fb = await fetchMyMemoryFallback(sent, "sent");
-        sentCache[sent] = fb.primary;
-        saveCache(SENT_CACHE_KEY, sentCache, SENT_CACHE_MAX);
-        return fb.primary;
+      return dedupInflight("sent::" + sent, async function () {
+        var url = GOOGLE_TRANSLATE_SENT_ENDPOINT_BASE + encodeURIComponent(sent);
+        try {
+          var data = await fetchGoogleTranslateJson(url, "sent");
+          var ko = data[0] ? data[0].map(function (x) { return x[0] || ""; }).join("").trim() : "";
+          if (!ko) throw new Error("empty translation");
+          sentCache[sent] = ko;
+          saveCache(SENT_CACHE_KEY, sentCache, SENT_CACHE_MAX);
+          return ko;
+        } catch (e) {
+          debugLog("sent_worker_fail", { err: e && e.message });
+          try {
+            var alt = await fetchGoogleAltSent(sent);
+            sentCache[sent] = alt;
+            saveCache(SENT_CACHE_KEY, sentCache, SENT_CACHE_MAX);
+            return alt;
+          } catch (e2) {
+            var fb = await fetchMyMemoryFallback(sent, "sent");
+            sentCache[sent] = fb.primary;
+            saveCache(SENT_CACHE_KEY, sentCache, SENT_CACHE_MAX);
+            return fb.primary;
+          }
+        }
+      });
+    }
+
+    function renderWordMeanings(d) {
+      var html = "";
+      var hasEntries = d.entries && d.entries.length > 0;
+      if (hasEntries) {
+        d.entries.forEach(function (en) {
+          var defs = Array.isArray(en.defs) ? en.defs : (Array.isArray(en.terms) ? [en.terms.join(", ")] : []);
+          if (!defs.length) return;
+          html += '<div class="dict-entry">';
+          if (en.pos) html += '<span class="pos-tag">' + escapeHtml(en.pos) + "</span>";
+          if (defs.length === 1) {
+            html += "<strong>" + escapeHtml(defs[0]) + "</strong>";
+          } else {
+            html += '<ol class="dict-defs">' + defs.map(function (df) {
+              return "<li>" + escapeHtml(df) + "</li>";
+            }).join("") + "</ol>";
+          }
+          html += "</div>";
+        });
+      } else if (d.primary) {
+        html += '<div class="dict-entry"><strong>' + escapeHtml(d.primary) + "</strong></div>";
       }
+
+      if (d.extra && d.extra.length) {
+        html += '<div class="dict-entry dict-extra">' + d.extra.map(function (x) { return escapeHtml(x); }).join(" · ") + "</div>";
+      }
+
+      var srcLabelMap = {
+        naver: "네이버 중한사전",
+        kowikt: "한국어 위키낱말사전",
+        enwikt: "위키낱말사전 (중한 정밀사전)",
+        daum: "다음 중한사전",
+        google: "Google 중한사전",
+        mymemory: "MyMemory"
+      };
+      if (d.source && srcLabelMap[d.source]) {
+        html += '<div class="dict-src">출처: ' + escapeHtml(srcLabelMap[d.source]) + "</div>";
+      }
+      return html || "뜻을 찾지 못했습니다.";
     }
 
     function onWordClick(wordEl) {
@@ -1645,6 +2215,7 @@
       if (sEl) { sEl.classList.add("selected"); lastSentEl = sEl; }
 
       var clickedWord = wordEl.getAttribute("data-word");
+      var seq = ++lookupSeq;
       selectedWord = clickedWord;
       selectedSentIdx = sIdx;
       var sText = flatSentences[sIdx] ? flatSentences[sIdx].text : "";
@@ -1653,6 +2224,8 @@
       $("inspectorBody").classList.remove("hidden");
       $("clickedWordEl").textContent = selectedWord;
       $("clickedPinyinEl").textContent = /[\u4e00-\u9fff]/.test(selectedWord) ? pyText(selectedWord) : "";
+      var tradEl = $("clickedTradEl");
+      if (tradEl) { tradEl.textContent = ""; tradEl.classList.add("hidden"); }
       $("sentenceZhEl").textContent = sText;
       var hasCjk = /[\u4e00-\u9fff]/.test(sText);
       $("sentencePinyinEl").textContent = hasCjk ? pyText(sText) : "";
@@ -1662,66 +2235,159 @@
       openSheet();
 
       lookupWordFree(clickedWord).then(function (d) {
-        if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
-        var html = "";
-        if (d.primary) html += '<div class="dict-entry"><strong>' + escapeHtml(d.primary) + "</strong></div>";
-        if (d.extra && d.extra.length) {
-          html += '<div class="dict-entry dict-extra">' + d.extra.map(function (x) { return escapeHtml(x); }).join(" · ") + "</div>";
+        if (seq !== lookupSeq) return;
+        if (d.pinyin && !$("clickedPinyinEl").textContent) {
+          $("clickedPinyinEl").textContent = d.pinyin;
         }
-        (d.entries || []).forEach(function (en) {
-          if (en.pos) {
-            html += '<div class="dict-entry"><span class="pos-tag">' + escapeHtml(en.pos) + "</span>" + escapeHtml(en.terms.join(", ")) + "</div>";
-          } else if (en.terms && en.terms.length) {
-            html += '<div class="dict-entry">' + escapeHtml(en.terms.join(", ")) + "</div>";
-          }
-        });
-        if (d.source === "daum") html += '<div class="dict-src">출처: 다음 중한사전</div>';
-        $("wordMeaningsEl").innerHTML = html || "뜻을 찾지 못했습니다.";
+        if (tradEl && d.trad && d.trad !== clickedWord) {
+          tradEl.textContent = "번체: " + d.trad;
+          tradEl.classList.remove("hidden");
+        }
+        $("wordMeaningsEl").innerHTML = renderWordMeanings(d);
       }).catch(function (err) {
         debugLog("onWordClick word err", err && err.message);
-        if (selectedWord === clickedWord && selectedSentIdx === sIdx) {
+        if (seq === lookupSeq) {
           $("wordMeaningsEl").textContent = "사전 조회 실패";
         }
       });
 
-      translateSentFree(sText).then(function (en) {
-        if (selectedWord !== clickedWord || selectedSentIdx !== sIdx) return;
-        $("sentenceKoEl").textContent = en || "번역 실패";
+      translateSentFree(sText).then(function (ko) {
+        if (seq !== lookupSeq) return;
+        $("sentenceKoEl").textContent = ko || "번역 실패";
       }).catch(function (err) {
         debugLog("onWordClick sent err", err && err.message);
-        if (selectedWord === clickedWord && selectedSentIdx === sIdx) {
+        if (seq === lookupSeq) {
           $("sentenceKoEl").textContent = "번역 실패";
         }
       });
     }
 
-    function openSheet() {
-      $("inspector").classList.add("mobile-open");
-      document.body.classList.add("sheet-open");
-    }
-    function closeSheet() {
-      $("inspector").classList.remove("mobile-open");
-      document.body.classList.remove("sheet-open");
+    function isMobileViewport() {
+      return window.matchMedia("(max-width: 860px)").matches;
     }
 
-    // 사전 시트를 스와이프할 때만 시트가 스크롤되고, 경계에서 본문으로 스크롤이 새지 않게 차단
+    function openSheet() {
+      var sheet = $("inspector");
+      var backdrop = $("sheetBackdrop");
+      if (!sheet) return;
+      if (isMobileViewport() && !document.body.classList.contains("sheet-open")) {
+        lockedScrollY = window.scrollY || window.pageYOffset || 0;
+        document.documentElement.classList.add("sheet-open");
+        document.body.classList.add("sheet-open");
+        document.body.style.top = (-lockedScrollY) + "px";
+      }
+      if (backdrop && isMobileViewport()) {
+        backdrop.classList.add("active");
+      }
+      sheet.classList.add("mobile-open");
+      sheet.scrollTop = 0;
+      sheetOpenState = true;
+    }
+
+    function closeSheet() {
+      var sheet = $("inspector");
+      var backdrop = $("sheetBackdrop");
+      if (sheet) sheet.classList.remove("mobile-open");
+      if (backdrop) backdrop.classList.remove("active");
+      if (document.body.classList.contains("sheet-open")) {
+        document.documentElement.classList.remove("sheet-open");
+        document.body.classList.remove("sheet-open");
+        document.body.style.top = "";
+        window.scrollTo(0, lockedScrollY);
+      }
+      sheetOpenState = false;
+    }
+
+    function clearDesktopSelection() {
+      if (lastWordEl) lastWordEl.classList.remove("selected");
+      if (lastSentEl) lastSentEl.classList.remove("selected");
+      lastWordEl = null;
+      lastSentEl = null;
+      selectedWord = "";
+      selectedSentIdx = -1;
+      $("inspectorBody").classList.add("hidden");
+      $("inspectorEmpty").classList.remove("hidden");
+    }
+
+    // 사전 시트 단독 스크롤 가드 + 사전 외 다른 곳 터치/클릭 시 사전 닫기
     function initSheetScrollGuard() {
       var sheet = $("inspector");
-      if (!sheet || !sheet.addEventListener) return;
-      var startY = 0;
-      sheet.addEventListener("touchstart", function (e) {
-        startY = (e.touches && e.touches[0]) ? e.touches[0].clientY : 0;
-      }, { passive: true });
-      sheet.addEventListener("touchmove", function (e) {
-        if (!sheet.classList.contains("mobile-open")) return;
-        if (!e.touches || !e.touches[0]) return;
-        var dy = e.touches[0].clientY - startY;
-        var atTop = sheet.scrollTop <= 0;
-        var atBottom = sheet.scrollTop + sheet.clientHeight >= sheet.scrollHeight - 1;
-        if ((dy > 0 && atTop) || (dy < 0 && atBottom)) {
+      var backdrop = $("sheetBackdrop");
+
+      if (backdrop) {
+        var tapStartX = 0, tapStartY = 0;
+        backdrop.addEventListener("touchstart", function (e) {
+          if (e.touches && e.touches[0]) {
+            tapStartX = e.touches[0].clientX;
+            tapStartY = e.touches[0].clientY;
+          }
+        }, { passive: true });
+        backdrop.addEventListener("touchmove", function (e) {
           if (e.cancelable) e.preventDefault();
+        }, { passive: false });
+        backdrop.addEventListener("touchend", function (e) {
+          if (e.changedTouches && e.changedTouches[0]) {
+            var dx = Math.abs(e.changedTouches[0].clientX - tapStartX);
+            var dy = Math.abs(e.changedTouches[0].clientY - tapStartY);
+            if (dx < 16 && dy < 16) {
+              if (e.cancelable) e.preventDefault();
+              closeSheet();
+            }
+          }
+        }, { passive: false });
+        backdrop.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSheet();
+        });
+      }
+
+      if (sheet && sheet.addEventListener) {
+        var startY = 0;
+        sheet.addEventListener("touchstart", function (e) {
+          startY = (e.touches && e.touches[0]) ? e.touches[0].clientY : 0;
+        }, { passive: true });
+        sheet.addEventListener("touchmove", function (e) {
+          if (!sheet.classList.contains("mobile-open")) return;
+          if (!e.touches || !e.touches[0]) return;
+          var dy = e.touches[0].clientY - startY;
+          var canScroll = sheet.scrollHeight > sheet.clientHeight + 1;
+          if (!canScroll) {
+            if (e.cancelable) e.preventDefault();
+            return;
+          }
+          var atTop = sheet.scrollTop <= 0;
+          var atBottom = sheet.scrollTop + sheet.clientHeight >= sheet.scrollHeight - 1;
+          if ((dy > 0 && atTop) || (dy < 0 && atBottom)) {
+            if (e.cancelable) e.preventDefault();
+          }
+        }, { passive: false });
+      }
+
+      document.addEventListener("click", function (e) {
+        if (isMobileViewport()) {
+          if (sheetOpenState && sheet && !sheet.contains(e.target) && !e.target.closest(".word")) {
+            closeSheet();
+          }
+        } else {
+          if (selectedWord && sheet && !sheet.contains(e.target) && !e.target.closest(".word")) {
+            clearDesktopSelection();
+          }
         }
-      }, { passive: false });
+      });
+
+      window.addEventListener("resize", function () {
+        if (!isMobileViewport() && document.body.classList.contains("sheet-open")) {
+          closeSheet();
+        }
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          if (isMobileViewport()) closeSheet();
+          else clearDesktopSelection();
+        }
+      });
     }
 
     // ===== [7/7] 초기화·이벤트 (INIT & EVENTS) =====
@@ -1816,6 +2482,9 @@
         parseDaumMeanings: parseDaumMeanings,
         daumExactEntryHref: daumExactEntryHref,
         daumSearchEntry: daumSearchEntry,
+        lookupNaver: lookupNaver,
+        lookupKoWiktionary: lookupKoWiktionary,
+        lookupEnWiktionaryKo: lookupEnWiktionaryKo,
         lookupDaum: lookupDaum,
         lookupGoogleComposite: lookupGoogleComposite,
         lookupWordFree: lookupWordFree,
